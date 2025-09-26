@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>by Rida Fatima</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;800;900&family=Nunito:wght@300;400;700;900&display=swap" rel="stylesheet">
+<!-- TensorFlow.js + BodyPix (runs entirely in the browser; no server needed) -->
+<script src="https://unpkg.com/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+<script src="https://unpkg.com/@tensorflow-models/body-pix@2.2.0/dist/body-pix.min.js"></script>
+<style>
+  :root{
+    --bg1:#f8e9ff; --bg2:#ffeaf5; --ink:#3d2d4e; --muted:#6c5a7a; --card:#ffffffee;
+    --accent:#bb86fc; --accent2:#ff9ad5; --accent3:#ffd6f0; --ring:#e7d7ff; --good:#1aa67d; --warn:#c75c5c;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:'Nunito',system-ui,sans-serif; color:var(--ink);
+    background:
+      radial-gradient(40rem 40rem at 10% 10%, var(--bg2), transparent 60%),
+      radial-gradient(50rem 40rem at 90% 20%, var(--bg1), transparent 60%),
+      linear-gradient(135deg,#fff 0%, #fff0 100%);
+    padding:22px; display:block;
+  }
+  .wrap{width:min(1200px,96vw); margin:0 auto}
+  header{text-align:center; margin-bottom:14px}
+  h1{font-family:'Poppins',system-ui; font-weight:900; font-size:clamp(28px,4vw,46px); margin:0 0 6px}
+  .subtle{color:var(--muted)}
+  .card{background:var(--card); backdrop-filter:blur(6px); border:1px solid #f1e8ff; border-radius:24px; box-shadow:0 10px 24px rgba(112,79,164,.15); overflow:hidden}
+  .pad{padding:16px}
+  .controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center}
+  .btn{padding:10px 14px; border-radius:14px; border:1px solid #e9d6ff; background:linear-gradient(180deg, var(--accent3), #fff); font-weight:800; cursor:pointer; box-shadow:0 2px 0 #e7d7ff}
+  .btn.primary{background:linear-gradient(180deg,#f0dcff,#ffe7f6)}
+  .btn.good{background:linear-gradient(180deg,#e3fbf2,#ffffff); border-color:#d7f3e9}
+  .btn.warn{background:linear-gradient(180deg,#ffe5ef,#ffffff)}
+  .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center}
+  .pill{padding:8px 10px; border-radius:999px; border:1px solid #f0e0ff; background:linear-gradient(180deg,#fff,#fff5ff); font-weight:800; cursor:pointer}
+  .pill[aria-pressed="true"]{outline:2px solid #d9c5ff; background:linear-gradient(180deg,#f7eeff,#ffeff9)}
+  .panel{display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:12px}
+  @media(max-width:980px){ .panel{grid-template-columns:1fr} }
+  .stage{display:grid; grid-template-rows:auto 1fr auto; min-height:100%}
+  .stageheader{display:flex; justify-content:space-between; align-items:center; padding:8px 12px; border-bottom:1px dashed #f0dfff; background:conic-gradient(from 180deg,#fff,#fff8ff,#fff)}
+  .canvasBox{position:relative; display:grid; place-items:start; background:#fff;
+   border-radius:18px; border:1px solid #eedbff; box-shadow:0 6px 0 #e7d7ff;
+   overflow:auto;               /* allow scroll instead of clipping */
+   width:100%;
+   min-height:300px;
+   max-height:none;             /* no vertical cap to crop the canvas */
+ }  canvas, img{display:block}
+ 
+  /* Overlay all canvases */
+  #bgCanvas{position:absolute; left:0; top:0; z-index:0}
+  #outCanvas{position:absolute; left:0; top:0; z-index:1}
+  #maskCanvas{position:absolute; left:0; top:0; z-index:2; pointer-events:none} /* becomes interactive in brush mode */
+  .status{font-size:14px; text-align:center; color:#7a5b9e; padding:6px}
+  .range{display:flex; align-items:center; gap:8px}
+  .range input{accent-color:#b590e9}
+  footer{margin-top:16px; text-align:center; color:var(--muted); font-size:14px}
+  .tiny{font-size:12px; color:var(--muted)}
+  .swatch{width:18px; height:18px; border-radius:6px; border:1px solid #e9d6ff; display:inline-block; vertical-align:middle}
+  #originalStage { display: none; }
+  /* Center the single Preview column */
+.panel{
+  grid-template-columns: 1fr;      /* one column only */
+  justify-items: center;            /* center items in that column */
+}
+
+/* Cap width a bit and keep it centered */
+#previewBox{
+  width: min(100%, 900px);          /* shrink on large screens */
+  margin-inline: auto;              /* center horizontally */
+}
+
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Background Remover Studio</h1>
+      <div class="subtle">by <strong>Rida Fatima</strong></div>
+    </header>
+
+    <section class="card pad">
+      <div class="controls">
+        <label class="btn"><input id="fileIn" type="file" accept="image/*" hidden> Upload Image</label>
+        <button class="btn primary" id="runBtn" disabled>Auto Remove</button>
+        <button class="btn" id="downloadBtn" disabled>Download PNG</button>
+        <span class="pill" id="resetBtn">Reset</span>
+      </div>
+
+      <div class="row">
+        <div class="range"><label>Confidence&nbsp;<input id="threshold" type="range" min="0" max="100" value="75"> <span id="thVal">0.75</span></label></div>
+        <div class="range"><label>Brush&nbsp;size&nbsp;<input id="brushSize" type="range" min="4" max="80" value="26"> <span id="bsVal">26</span> px</label></div>
+      </div>
+
+      <div class="row" style="justify-content:center; margin-top:8px">
+        <button class="pill" id="modeErase" aria-pressed="false">Erase background</button>
+        <button class="pill" id="modeRestore" aria-pressed="false">Restore subject</button>
+        <button class="pill" id="refineBtn" aria-pressed="false">Blur Mask</button>
+        <button class="pill" id="maskToggle" aria-pressed="false" title="Toggle mask visualization">Show mask</button>
+        <button class="pill" id="proToggle" aria-pressed="false" title="Toggle high-accuracy model and resolution">Pro accuracy</button>
+      </div>
+
+      <div class="row" style="justify-content:center; margin-top:8px">
+        <span class="pill" data-bg="transparent" aria-pressed="true">Transparent</span>
+        <span class="pill" data-bg="solid:#fff1f7">Solid <span class="swatch" style="background:#fff1f7"></span></span>
+        <span class="pill" data-bg="solid:#f0f6ff">Solid <span class="swatch" style="background:#f0f6ff"></span></span>
+        <span class="pill" data-bg="gradient">Gradient</span>
+        <span class="pill" data-bg="pattern">Pattern</span>
+        <span class="pill" data-bg="blur">Blur</span>
+      </div>
+
+      <div class="status" id="status">Load an image to begin.</div>
+
+      <div class="panel">
+        <div class="stage">
+          <div class="stageheader"><strong>Preview</strong><span class="tiny">Tip: use brush tools to refine edges</span></div>
+          <div class="canvasBox" id="previewBox">
+            <canvas id="bgCanvas"></canvas>   <!-- background rendered here -->
+            <canvas id="outCanvas"></canvas>  <!-- subject composited here -->
+            <canvas id="maskCanvas"></canvas> <!-- editable mask overlay -->
+          </div>
+        </div>
+
+        <div class="stage" id="originalStage">
+          <div class="stageheader"><strong>Original</strong><span id="imgMeta" class="tiny"></span></div>
+          <div class="canvasBox" id="origBox">
+            <img id="srcImg" alt="Original" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>© <span id="year"></span> Rida Fatima</footer>
+  </div>
+
+<script>
+(function(){
+  const yearEl = document.getElementById('year'); yearEl.textContent = new Date().getFullYear();
+  const fileIn = document.getElementById('fileIn');
+  const runBtn = document.getElementById('runBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const statusEl = document.getElementById('status');
+  const srcImg = document.getElementById('srcImg');
+  const outCanvas = document.getElementById('outCanvas');
+  const bgCanvas = document.getElementById('bgCanvas');
+  const maskCanvas = document.getElementById('maskCanvas');
+  const previewBox = document.getElementById('previewBox');
+  const th = document.getElementById('threshold'); const thVal = document.getElementById('thVal');
+  const bs = document.getElementById('brushSize'); const bsVal = document.getElementById('bsVal');
+  const refineBtn = document.getElementById('refineBtn');
+  const maskToggle = document.getElementById('maskToggle');
+  const proToggle = document.getElementById('proToggle');
+  const modeErase = document.getElementById('modeErase');
+  const modeRestore = document.getElementById('modeRestore');
+  const bgChips = Array.from(document.querySelectorAll('.pill[data-bg]'));
+  const resetBtn = document.getElementById('resetBtn');
+
+  let bodypixModel = null;
+  let proMode = false;
+  let maskData = null; // Uint8ClampedArray 0..255 for alpha
+  let W=0, H=0;
+  let currentBG = 'transparent';
+  let brushing = false;
+  let brushMode = null; // 'erase' or 'restore'
+
+  // Load BodyPix model lazily
+  async function ensureModel(){
+    if (bodypixModel) return;
+    setStatus('Loading image…');
+    bodypixModel = await bodyPix.load(proMode ? {
+      architecture: 'ResNet50',
+      outputStride: 16,
+      quantBytes: 2
+    } : {
+      architecture: 'MobileNetV1',
+      outputStride: 16,
+      multiplier: 1.0,
+      quantBytes: 2
+    });
+    setStatus('Model loaded. Click “Auto Remove”.');
+  }
+
+  function setStatus(msg){ statusEl.textContent = msg; }
+// Keep native buffers for export; visually scale to fit the column without scroll
+function resizeCanvases(w, h){
+  // native buffer size (used for segmentation + export)
+  [outCanvas, bgCanvas, maskCanvas].forEach(c => {
+    c.width  = w;
+    c.height = h;
+    // canvases will be visually sized by fitPreview()
+    c.style.position = 'absolute';
+    c.style.inset = '0';
+  });
+
+  // set an aspect on the box & do an initial fit
+  previewBox.dataset.arW = w;   // remember AR to recompute on resize
+  previewBox.dataset.arH = h;
+  fitPreview();
+
+  // keep it responsive
+  window.addEventListener('resize', fitPreview, { passive: true });
+}
+
+function fitPreview(){
+  const w = Number(previewBox.dataset.arW || 1);
+  const h = Number(previewBox.dataset.arH || 1);
+
+  // column width available right now
+  const colWidth = previewBox.clientWidth || 1;
+
+  // desired display size = min(original width, column width)
+  const displayW = Math.min(colWidth, w);
+  const displayH = Math.round(displayW * (h / w));
+
+  // size the preview box to the scaled height (no scrollbars)
+  previewBox.style.position = 'relative';
+  previewBox.style.height   = displayH + 'px';
+
+  // make canvases fill the box (they’re internally still w×h)
+  [outCanvas, bgCanvas, maskCanvas].forEach(c => {
+    c.style.width  = '100%';
+    c.style.height = '100%';
+  });
+}
+
+
+  // Draw background according to currentBG
+  function renderBackground(){
+    const ctx = bgCanvas.getContext('2d');
+    ctx.clearRect(0,0,W,H);
+    if (currentBG === 'transparent'){ return; }
+    if (currentBG.startsWith('solid:')){
+      ctx.fillStyle = currentBG.split(':')[1];
+      ctx.fillRect(0,0,W,H);
+      return;
+    }
+    if (currentBG === 'gradient'){
+      const g = ctx.createLinearGradient(0,0,W,H);
+      g.addColorStop(0,'#ffeaf5'); g.addColorStop(1,'#e6f0ff');
+      ctx.fillStyle = g; ctx.fillRect(0,0,W,H); return;
+    }
+    if (currentBG === 'pattern'){
+      // simple dots pattern
+      ctx.fillStyle = '#fff'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = 'rgba(187,134,252,.25)';
+      const step = 32;
+      for(let y=0;y<H;y+=step){
+        for(let x= (y/step%2? step/2:0); x<W; x+=step){
+          ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI*2); ctx.fill();
+        }
+      }
+      return;
+    }
+    if (currentBG === 'blur'){
+      // draw blurred original as background
+      const bctx = bgCanvas.getContext('2d');
+      bctx.filter = 'blur(10px)';
+      bctx.drawImage(srcImg, 0, 0, W, H);
+      bctx.filter = 'none';
+      // Add slight dim for readability
+      bctx.fillStyle = 'rgba(255,255,255,0.15)'; bctx.fillRect(0,0,W,H);
+      return;
+    }
+  }
+
+  function compose(){
+    // Compose subject over bg using maskData alpha
+    const ctx = outCanvas.getContext('2d');
+    ctx.clearRect(0,0,W,H);
+    ctx.drawImage(srcImg, 0, 0, W, H);
+    const imgData = ctx.getImageData(0,0,W,H);
+    const data = imgData.data;
+    for(let i=0, p=0; i<data.length; i+=4, p++){
+      data[i+3] = maskData ? maskData[p] : data[i+3]; // alpha from mask
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function drawMaskOverlay(){
+    const mctx = maskCanvas.getContext('2d');
+    if(!maskData){ mctx.clearRect(0,0,W,H); return; }
+    const overlay = mctx.createImageData(W,H);
+    for(let p=0, q=0; p<overlay.data.length; p+=4, q++){
+      let a = maskData[q];
+      if(showMaskOnly){ // binary mask view
+        const v = a>127?255:0;
+        overlay.data[p]=overlay.data[p+1]=overlay.data[p+2]=v; overlay.data[p+3]=255;
+      } else {
+        overlay.data[p]=187; overlay.data[p+1]=134; overlay.data[p+2]=252; overlay.data[p+3] = a?60:0; // light purple tint
+      }
+    }
+    mctx.putImageData(overlay, 0, 0);
+  }
+
+  async function autoRemove(){
+    await ensureModel();
+    setStatus('Segmenting person…');
+    const seg = await bodypixModel.segmentPerson(srcImg, {
+      internalResolution: proMode ? 'high' : 'medium',
+      segmentationThreshold: parseFloat(thVal.textContent),
+      maxDetections: 1,
+    });
+    // seg.data is a Uint8Array mask (1=person, 0=background)
+    maskData = new Uint8ClampedArray(W*H);
+    for(let i=0;i<seg.data.length;i++){
+      maskData[i] = seg.data[i] ? 255 : 0;
+    }
+    setStatus('Segmentation done. You can refine with the brush.');
+    renderBackground();
+    compose();
+    drawMaskOverlay();
+    downloadBtn.disabled = false;
+    enableBrush(false); // off by default
+  }
+
+  
+  // Simple morphological operations on maskData (alpha channel)
+  function cloneMask(){ return new Uint8ClampedArray(maskData); }
+
+  function blurAlpha(mask, radius){
+    const r = Math.max(0, radius|0);
+    if(r===0) return mask;
+    // separable box blur approximation
+    let tmp = new Uint8ClampedArray(mask);
+    let out = new Uint8ClampedArray(mask.length);
+    // horizontal
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        let sum=0, cnt=0;
+        for(let i=-r;i<=r;i++){ const xx=x+i; if(xx>=0&&xx<W){ sum += tmp[y*W+xx]; cnt++; } }
+        out[y*W+x] = sum/cnt|0;
+      }
+    }
+    // vertical
+    tmp = out; out = new Uint8ClampedArray(mask.length);
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        let sum=0, cnt=0;
+        for(let j=-r;j<=r;j++){ const yy=y+j; if(yy>=0&&yy<H){ sum += tmp[yy*W+x]; cnt++; } }
+        out[y*W+x] = sum/cnt|0;
+      }
+    }
+    return out;
+  }
+
+  function refine(){
+    if (!maskData) return;
+    const BLUR_PX = 10;                 // tweak if you want softer/harder edges
+    maskData = blurAlpha(maskData, BLUR_PX);
+    compose();
+    drawMaskOverlay();
+    setStatus('Mask blurred.');
+  }
+
+
+  // Brush editing on maskCanvas
+  function enableBrush(enable){
+    maskCanvas.style.pointerEvents = enable ? 'auto' : 'none';
+    maskCanvas.style.cursor = enable ? 'crosshair' : 'default';
+  }
+
+  function setBrushMode(mode){
+    brushMode = mode;
+    modeErase.setAttribute('aria-pressed', String(mode==='erase'));
+    modeRestore.setAttribute('aria-pressed', String(mode==='restore'));
+    enableBrush(!!mode);
+  }
+
+  let showMaskOnly = false;
+  function paintAt(clientX, clientY){
+    if(!brushMode || !maskData) return;
+    const rect = maskCanvas.getBoundingClientRect();
+    const x = Math.round((clientX - rect.left) * (maskCanvas.width / rect.width));
+    const y = Math.round((clientY - rect.top) * (maskCanvas.height / rect.height));
+    const r = parseInt(bs.value,10);
+    const r2 = r*r;
+    for(let j=-r;j<=r;j++){
+      for(let i=-r;i<=r;i++){
+        if(i*i + j*j <= r2){
+          const xx = x + i; const yy = y + j;
+          if(xx>=0 && xx<W && yy>=0 && yy<H){
+            const idx = yy*W + xx;
+            maskData[idx] = (brushMode==='restore') ? 255 : 0;
+          }
+        }
+      }
+    }
+    drawMaskOverlay();
+    compose();
+  }
+
+  // Event wiring
+  fileIn.addEventListener('change', (e)=>{
+    const f = e.target.files && e.target.files[0];
+    if(!f) return;
+    const url = URL.createObjectURL(f);
+    srcImg.onload = ()=>{
+  // keep native/original size (no downscaling)
+  W = srcImg.naturalWidth;
+  H = srcImg.naturalHeight;
+
+  resizeCanvases(W, H);
+
+  document.getElementById('imgMeta').textContent =
+    `Image ${W}×${H} → canvas ${W}×${H} (original size)`;
+
+  setStatus('Image loaded. Click “Auto Remove”.');
+  runBtn.disabled = false;
+  downloadBtn.disabled = true;
+
+  maskData = null;
+  const mctx = maskCanvas.getContext('2d');
+  mctx.clearRect(0,0,W,H);
+
+  renderBackground();
+  compose();
+};
+
+    srcImg.src = url;
+  });
+
+  runBtn.addEventListener('click', autoRemove);
+  downloadBtn.addEventListener('click', ()=>{
+    // Merge bg + subject into one PNG (with transparency if bg is transparent)
+    const merged = document.createElement('canvas'); merged.width=W; merged.height=H;
+    const mctx = merged.getContext('2d');
+    // draw bg
+    mctx.drawImage(bgCanvas,0,0);
+    // draw subject
+    mctx.drawImage(outCanvas,0,0);
+    const a = document.createElement('a'); a.download='cutout.png'; a.href = merged.toDataURL('image/png'); a.click();
+  });
+
+  // Background chips
+  bgChips.forEach(ch=> ch.addEventListener('click', ()=>{
+    bgChips.forEach(x=> x.setAttribute('aria-pressed','false')); ch.setAttribute('aria-pressed','true');
+    currentBG = ch.getAttribute('data-bg');
+    renderBackground(); compose();
+  }));
+
+  // Threshold + brush size labels
+  function syncVals(){ thVal.textContent=(parseInt(th.value,10)/100).toFixed(2); bsVal.textContent=bs.value; }
+  th.addEventListener('input', syncVals); bs.addEventListener('input', syncVals);
+
+  // Brush mode toggles
+  modeErase.addEventListener('click', ()=> setBrushMode(brushMode==='erase'? null : 'erase'));
+  modeRestore.addEventListener('click', ()=> setBrushMode(brushMode==='restore'? null : 'restore'));
+
+  // Pointer events for painting
+  maskCanvas.addEventListener('pointerdown', (e)=>{ if(!brushMode) return; brushing=true; paintAt(e.clientX,e.clientY); });
+  maskCanvas.addEventListener('pointermove', (e)=>{ if(brushing) paintAt(e.clientX,e.clientY); });
+  window.addEventListener('pointerup', ()=> brushing=false);
+
+  refineBtn.addEventListener('click', ()=>{ refine(); drawMaskOverlay(); });
+  maskToggle.addEventListener('click', ()=>{ showMaskOnly = !showMaskOnly; maskToggle.setAttribute('aria-pressed', String(showMaskOnly)); drawMaskOverlay(); });
+  proToggle.addEventListener('click', ()=>{ proMode=!proMode; proToggle.setAttribute('aria-pressed', String(proMode)); bodypixModel=null; setStatus(proMode? 'Pro accuracy ON — model will reload next run.' : 'Pro accuracy OFF — faster model will load.'); });
+
+  // Reset
+  resetBtn.addEventListener('click', ()=>{
+    maskData = null;
+    const mctx = maskCanvas.getContext('2d'); mctx.clearRect(0,0,W,H);
+    compose();
+    downloadBtn.disabled = true;
+    setBrushMode(null);
+    setStatus('Reset. Click “Auto Remove” again.');
+  });
+
+  // Defaults
+  // Pre-select transparent bg
+  currentBG = 'transparent';
+  renderBackground(); compose();
+})();
+</script>
+</body>
+</html>
